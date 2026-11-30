@@ -20,6 +20,7 @@
 #include "mali_cmd_thread.h"
 
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,7 +56,14 @@ struct mali_cmd_thread {
    bool sleeping;
    unsigned sync_waiters;
    bool quit;
+   /* MALISX2_CMD_THREAD_ONLY: the thread name whose command buffers are
+    * queued; empty for every thread. */
+   char only[16];
 };
+
+/* Whether this thread's command buffers are queued: 0 not asked yet, 1 yes,
+ * 2 no. A thread's name is read once. */
+static __thread uint8_t tls_producer;
 
 struct mali_cmd_batch {
    struct list_head link;
@@ -275,7 +283,7 @@ static VKAPI_ATTR void VKAPI_CALL
 th_CmdSetIndexRangeMALISX2(VkCommandBuffer cb, uint32_t firstIndex, uint32_t indexCount,
                            uint32_t minIndex, uint32_t maxIndex)
 {
-   if (mali_cmd_thread_direct())
+   if (mali_cmd_thread_direct() || !mali_cmd_thread_deferred(cb))
       mali_v7_CmdSetIndexRangeMALISX2(cb, firstIndex, indexCount, minIndex, maxIndex);
    else
       queue_own(cb, OWN_INDEX_RANGE, firstIndex, indexCount, minIndex, maxIndex, 0.0f);
@@ -284,7 +292,7 @@ th_CmdSetIndexRangeMALISX2(VkCommandBuffer cb, uint32_t firstIndex, uint32_t ind
 static VKAPI_ATTR void VKAPI_CALL
 th_CmdSetDepthCullMALISX2(VkCommandBuffer cb, uint32_t flags)
 {
-   if (mali_cmd_thread_direct())
+   if (mali_cmd_thread_direct() || !mali_cmd_thread_deferred(cb))
       mali_v7_CmdSetDepthCullMALISX2(cb, flags);
    else
       queue_own(cb, OWN_DEPTH_CULL, flags, 0, 0, 0, 0.0f);
@@ -293,7 +301,7 @@ th_CmdSetDepthCullMALISX2(VkCommandBuffer cb, uint32_t flags)
 static VKAPI_ATTR void VKAPI_CALL
 th_CmdSetDepthCullBelowMALISX2(VkCommandBuffer cb, VkBool32 enable, float depth)
 {
-   if (mali_cmd_thread_direct())
+   if (mali_cmd_thread_direct() || !mali_cmd_thread_deferred(cb))
       mali_v7_CmdSetDepthCullBelowMALISX2(cb, enable, depth);
    else
       queue_own(cb, OWN_DEPTH_CULL_BELOW, enable, 0, 0, 0, depth);
@@ -316,6 +324,17 @@ mali_cmd_thread_own_proc(struct vk_device *vk, const char *name, PFN_vkVoidFunct
 /* ---------------------------------------------------------------------- */
 /* Command buffer and pool lifetime                                        */
 
+static bool
+producer_thread(const struct mali_cmd_thread *th)
+{
+   if (!tls_producer) {
+      char name[16] = "";
+      pthread_getname_np(pthread_self(), name, sizeof(name));
+      tls_producer = !th->only[0] || !strcmp(name, th->only) ? 1 : 2;
+   }
+   return tls_producer == 1;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL
 th_BeginCommandBuffer(VkCommandBuffer h, const VkCommandBufferBeginInfo *info)
 {
@@ -323,9 +342,10 @@ th_BeginCommandBuffer(VkCommandBuffer h, const VkCommandBufferBeginInfo *info)
    struct mali_cmd_thread *th = cb_thread(cb);
 
    /* Beginning again resets the command buffer and its queue's memory. */
-   sync_all(th);
+   if (cb->cmd_queue.ctx)
+      sync_all(th);
    VkResult result = th->real.BeginCommandBuffer(h, info);
-   if (result == VK_SUCCESS && !cb->cmd_queue.ctx) {
+   if (result == VK_SUCCESS && !cb->cmd_queue.ctx && producer_thread(th)) {
       vk_cmd_queue_init(&cb->cmd_queue);
       if (!cb->cmd_queue.ctx)
          result = VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -338,8 +358,10 @@ th_EndCommandBuffer(VkCommandBuffer h)
 {
    struct mali_cmd_thread *th = cb_thread(vk_command_buffer_from_handle(h));
 
-   mali_cmd_thread_kick(h);
-   sync_all(th);
+   if (mali_cmd_thread_deferred(h)) {
+      mali_cmd_thread_kick(h);
+      sync_all(th);
+   }
    return th->real.EndCommandBuffer(h);
 }
 
@@ -348,7 +370,8 @@ th_ResetCommandBuffer(VkCommandBuffer h, VkCommandBufferResetFlags flags)
 {
    struct mali_cmd_thread *th = cb_thread(vk_command_buffer_from_handle(h));
 
-   sync_all(th);
+   if (mali_cmd_thread_deferred(h))
+      sync_all(th);
    return th->real.ResetCommandBuffer(h, flags);
 }
 
@@ -403,6 +426,9 @@ mali_cmd_thread_init(struct mali_device *dev)
    if (!th)
       return;
    th->real = dev->vk.dispatch_table;
+   const char *only = getenv("MALISX2_CMD_THREAD_ONLY");
+   if (only)
+      snprintf(th->only, sizeof(th->only), "%s", only);
    pthread_mutex_init(&th->lock, NULL);
    pthread_cond_init(&th->work, NULL);
    pthread_cond_init(&th->idle, NULL);
@@ -433,7 +459,8 @@ mali_cmd_thread_init(struct mali_device *dev)
       t->DestroyCommandPool = th_DestroyCommandPool;
    if (t->TrimCommandPool)
       t->TrimCommandPool = th_TrimCommandPool;
-   mesa_logi("malisx2: command buffers recorded on their own thread (MALISX2_CMD_THREAD)");
+   mesa_logi("malisx2: command buffers recorded on their own thread (MALISX2_CMD_THREAD), "
+             "for threads named \"%s\"", th->only[0] ? th->only : "(any)");
 }
 
 void

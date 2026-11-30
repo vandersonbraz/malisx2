@@ -9,7 +9,9 @@ them in a device dispatch table in place of the driver's own functions.
 A wrapper called on the recording thread (mali_cmd_thread_direct()) runs the
 driver's function at once: that is Mesa's common code and the driver
 calling each other through device->dispatch_table while a batch is
-replayed. Called anywhere else, it records the call in the command buffer's
+replayed. So does one on a command buffer that records immediately (begun
+on a thread MALISX2_CMD_THREAD_ONLY leaves out: it has no vk_cmd_queue).
+Called anywhere else, it records the call in the command buffer's
 vk_cmd_queue (Mesa's vk_cmd_enqueue_*), and the commands that close a unit
 of work (draws, dispatches, the end of a render pass, transfers, barriers)
 hand what is queued over to the recording thread. A command Mesa cannot
@@ -71,7 +73,7 @@ def main():
             w(f'#ifdef {e.guard}\n')
         w(f'static VKAPI_ATTR {ret} VKAPI_CALL\n')
         w(f'mali_cmdth_{e.name}({e.decl_params()})\n{{\n')
-        w('   if (mali_cmd_thread_direct())\n')
+        w(f'   if (mali_cmd_thread_direct() || !mali_cmd_thread_deferred({cb}))\n')
         w(f'      {r}mali_cmd_thread_real({cb})->{e.name}({call});\n')
         if ret != 'void':
             w(f'   mali_cmd_thread_sync_cb({cb});\n')

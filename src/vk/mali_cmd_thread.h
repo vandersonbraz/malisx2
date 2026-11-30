@@ -26,6 +26,11 @@
  * driver call each other through. On the recording thread a wrapper runs
  * the real function directly (mali_cmd_thread_direct), so a replayed
  * vkCmdBeginRenderPass reaches the driver's vkCmdBeginRendering at once.
+ *
+ * MALISX2_CMD_THREAD_ONLY=<thread name> limits the queueing to the command
+ * buffers begun on threads of that name (an emulator's GPU thread, "GS" in
+ * PCSX2); everyone else's record immediately, and their vkEndCommandBuffer
+ * does not wait for the thread.
  */
 #ifndef MALI_CMD_THREAD_H
 #define MALI_CMD_THREAD_H
@@ -44,6 +49,15 @@ static inline bool
 mali_cmd_thread_direct(void)
 {
    return mali_cmd_thread_tls_direct;
+}
+
+/* Whether cb's commands go through the thread: it was begun on a thread
+ * that MALISX2_CMD_THREAD_ONLY lets in (vkBeginCommandBuffer then gives it
+ * a vk_cmd_queue). The others record immediately, as without the thread. */
+static inline bool
+mali_cmd_thread_deferred(VkCommandBuffer cb)
+{
+   return vk_command_buffer_from_handle(cb)->cmd_queue.ctx != NULL;
 }
 
 /* The device's dispatch table as it was before the wrappers went in. */
