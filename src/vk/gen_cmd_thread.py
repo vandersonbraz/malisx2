@@ -84,8 +84,8 @@ def main():
             w(f'      mali_cmd_thread_real({cb})->{e.name}({call});\n')
             w('   } else {\n')
             w(f'      vk_cmd_enqueue_{e.name}({call});\n')
-            if e.name in KICK:
-                w(f'      mali_cmd_thread_kick({cb});\n')
+            kick = 'true' if e.name in KICK else 'false'
+            w(f'      mali_cmd_thread_after({cb}, {kick});\n')
             w('   }\n')
         w('}\n')
         if e.guard:

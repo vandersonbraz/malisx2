@@ -66,6 +66,10 @@ const struct vk_device_dispatch_table *mali_cmd_thread_real(VkCommandBuffer cb);
 /* Hands what is queued in cb over to the recording thread. */
 void mali_cmd_thread_kick(VkCommandBuffer cb);
 
+/* After a command was queued: hands the queue over when kick (or, under
+ * MALISX2_CMD_THREAD_SYNC, waits for the thread; see mali_cmd_thread.c). */
+void mali_cmd_thread_after(VkCommandBuffer cb, bool kick);
+
 /* Hands cb's queue over and waits until the thread has replayed it. */
 void mali_cmd_thread_sync_cb(VkCommandBuffer cb);
 

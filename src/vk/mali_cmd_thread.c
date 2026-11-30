@@ -59,6 +59,11 @@ struct mali_cmd_thread {
    /* MALISX2_CMD_THREAD_ONLY: the thread name whose command buffers are
     * queued; empty for every thread. */
    char only[16];
+   /* MALISX2_CMD_THREAD_SYNC, a diagnostic: 1 waits for the thread after
+    * every command (the recording happens at the same point of the
+    * application's thread as without the queue, only on another thread),
+    * 2 after every kick. 0 (the default) never waits but at the end. */
+   int sync_mode;
 };
 
 /* Whether this thread's command buffers are queued: 0 not asked yet, 1 yes,
@@ -257,6 +262,16 @@ mali_cmd_thread_sync_cb(VkCommandBuffer h)
    sync_all(cb_thread(vk_command_buffer_from_handle(h)));
 }
 
+void
+mali_cmd_thread_after(VkCommandBuffer h, bool kick)
+{
+   const int mode = cb_thread(vk_command_buffer_from_handle(h))->sync_mode;
+   if (mode == 1 || (kick && mode == 2))
+      mali_cmd_thread_sync_cb(h);
+   else if (kick)
+      mali_cmd_thread_kick(h);
+}
+
 static void
 queue_own(VkCommandBuffer h, enum own_kind kind, uint32_t a, uint32_t b, uint32_t c,
           uint32_t d, float f)
@@ -426,6 +441,8 @@ mali_cmd_thread_init(struct mali_device *dev)
    if (!th)
       return;
    th->real = dev->vk.dispatch_table;
+   const char *sync = getenv("MALISX2_CMD_THREAD_SYNC");
+   th->sync_mode = sync ? atoi(sync) : 0;
    const char *only = getenv("MALISX2_CMD_THREAD_ONLY");
    if (only)
       snprintf(th->only, sizeof(th->only), "%s", only);
@@ -460,7 +477,8 @@ mali_cmd_thread_init(struct mali_device *dev)
    if (t->TrimCommandPool)
       t->TrimCommandPool = th_TrimCommandPool;
    mesa_logi("malisx2: command buffers recorded on their own thread (MALISX2_CMD_THREAD), "
-             "for threads named \"%s\"", th->only[0] ? th->only : "(any)");
+             "for threads named \"%s\", sync %d", th->only[0] ? th->only : "(any)",
+             th->sync_mode);
 }
 
 void
