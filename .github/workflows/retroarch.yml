@@ -1,0 +1,53 @@
+name: Beelink GT-King - RetroArch 1.21.0 com Vulkan (khr_display)
+
+# RetroArch só para o PS2 na Beelink: Vulkan na tela fbdev pelo malisx2 (VK_KHR_display).
+# Mesma versão do RetroArch da caixa (1.21.0). Sem X11, Wayland, KMS e GL: só Vulkan.
+# Compilado nativo no ubuntu-22.04-arm (glibc 2.35; a caixa tem glibc 2.36).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [beelink]
+    paths: ['.github/workflows/retroarch.yml']
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Pacotes
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev libvulkan-dev zlib1g-dev git
+
+      - name: Código do RetroArch 1.21.0
+        run: git clone --depth 1 --branch v1.21.0 https://github.com/libretro/RetroArch.git ra
+
+      - name: Configurar
+        working-directory: ra
+        run: |
+          ./configure --enable-vulkan --disable-x11 --disable-wayland --disable-qt --disable-sdl --disable-sdl2 \
+            --disable-pulse --disable-jack --disable-oss --enable-alsa --enable-udev --disable-opengl --disable-egl \
+            --disable-kms --disable-ffmpeg --disable-discord --disable-freetype --disable-mpv --disable-v4l2 \
+            --enable-networking --enable-command --enable-zlib 2>&1 | tee configure.log
+          grep -i -E "vulkan|display" configure.log || true
+          grep -E "HAVE_VULKAN|HAVE_VULKAN_DISPLAY" config.mk || true
+
+      - name: Compilar
+        working-directory: ra
+        run: make -j$(nproc)
+
+      - name: Pacote
+        run: |
+          mkdir -p pkg
+          cp -v ra/retroarch pkg/retroarch_vk
+          strip pkg/retroarch_vk
+          echo "== NEEDED"; objdump -p pkg/retroarch_vk | grep NEEDED
+          echo "== GLIBC maximo: $(objdump -T pkg/retroarch_vk | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)"
+          echo "== tem khr_display: $(grep -c khr_display pkg/retroarch_vk)"
+          tar --zstd -C pkg -cf retroarch-vk-beelink.tar.zst .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retroarch-vk-beelink
+          path: retroarch-vk-beelink.tar.zst
