@@ -373,6 +373,10 @@ struct mali_device {
    struct mali_queue queues[MALI_QUEUE_COUNT];
    uint32_t queue_count;
 
+   /* The command-recording thread (mali_cmd_thread.h), NULL unless
+    * MALISX2_CMD_THREAD is set. */
+   struct mali_cmd_thread *cmd_thread;
+
    /* Shader memory: code in the executable zone, SPDs and other pipeline
     * descriptors. */
    struct mali_bo_pool exec_pool;

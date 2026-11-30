@@ -26,6 +26,7 @@
 #include "mali_cmd_gfx.h"
 #include "mali_queue.h"
 #include "mali_measure.h"
+#include "mali_cmd_thread.h"
 #include "mali_waist.h"
 #include "mali_compiler.h"
 #include "vk_pipeline_cache.h"
@@ -297,6 +298,8 @@ queue_finish(struct mali_device *dev, struct mali_queue *queue)
 static void
 device_destroy(struct mali_device *dev, const VkAllocationCallbacks *alloc)
 {
+   /* Nothing may still be recording on the command thread. */
+   mali_cmd_thread_finish(dev);
    /* Job manager: no atom may still be running when its memory is freed
     * below (bounded wait; mali_jm.h). */
    if (dev->jm)
@@ -405,17 +408,23 @@ mali_GetDeviceProcAddr(VkDevice _device, const char *pName)
    if (device && pName && !strcmp(pName, "vkCmdSetIndexRangeMALISX2")) {
       const struct mali_physical_device *pdev =
          container_of(device->physical, struct mali_physical_device, vk);
-      return pdev->arch == 7 ? (PFN_vkVoidFunction)mali_v7_CmdSetIndexRangeMALISX2 : NULL;
+      return pdev->arch == 7 ? mali_cmd_thread_own_proc(device, pName,
+                                                    (PFN_vkVoidFunction)mali_v7_CmdSetIndexRangeMALISX2)
+                            : NULL;
    }
    if (device && pName && !strcmp(pName, "vkCmdSetDepthCullMALISX2")) {
       const struct mali_physical_device *pdev =
          container_of(device->physical, struct mali_physical_device, vk);
-      return pdev->arch == 7 ? (PFN_vkVoidFunction)mali_v7_CmdSetDepthCullMALISX2 : NULL;
+      return pdev->arch == 7 ? mali_cmd_thread_own_proc(device, pName,
+                                                    (PFN_vkVoidFunction)mali_v7_CmdSetDepthCullMALISX2)
+                            : NULL;
    }
    if (device && pName && !strcmp(pName, "vkCmdSetDepthCullBelowMALISX2")) {
       const struct mali_physical_device *pdev =
          container_of(device->physical, struct mali_physical_device, vk);
-      return pdev->arch == 7 ? (PFN_vkVoidFunction)mali_v7_CmdSetDepthCullBelowMALISX2 : NULL;
+      return pdev->arch == 7 ? mali_cmd_thread_own_proc(device, pName,
+                                                    (PFN_vkVoidFunction)mali_v7_CmdSetDepthCullBelowMALISX2)
+                            : NULL;
    }
    return vk_device_get_proc_addr(device, pName);
 }
@@ -639,6 +648,9 @@ mali_CreateDevice(VkPhysicalDevice physicalDevice,
       dev->tess_warm_started =
          thrd_create(&dev->tess_warm, tess_warm_thread, dev) == thrd_success;
 #endif
+
+   /* Last: it copies the dispatch table as everything above left it. */
+   mali_cmd_thread_init(dev);
 
    *pDevice = mali_device_to_handle(dev);
    return VK_SUCCESS;

@@ -105,6 +105,19 @@ mali_waist_stubs = custom_target(
   depend_files : vk_entrypoints_gen_depend_files,
 )
 
+# The vkCmd* wrappers of the command-recording thread (mali_cmd_thread.h,
+# MALISX2_CMD_THREAD), one per command in vk.xml.
+mali_cmd_thread_gen = custom_target(
+  'mali_cmd_thread_gen',
+  input : [files('vk/gen_cmd_thread.py'), vk_api_xml],
+  output : 'mali_cmd_thread_gen.c',
+  command : [
+    prog_python, '@INPUT0@', '--xml', '@INPUT1@',
+    '--vk-util', mesa_src / 'vulkan' / 'util', '--out-c', '@OUTPUT@',
+  ],
+  depend_files : vk_entrypoints_gen_depend_files,
+)
+
 mali_version_h = vcs_tag(
   input : files('vk/mali_version.h.in'),
   output : 'mali_version.h',
@@ -188,6 +201,8 @@ malisx2_vk = static_library(
   # The measurement layer's configuration, output and CPU profile
   # (MALISX2_MEASURE); the recording side is per back half.
   files('measurement/config.c', 'measurement/cpuprof.c'),
+  # Command buffers recorded on their own thread (MALISX2_CMD_THREAD).
+  files('vk/mali_cmd_thread.c'), mali_cmd_thread_gen,
   # The tessellator on the CPU, for constant tessellation levels.
   with_poly ? files('vk/mali_tess_cpu.c') : [],
   mali_entrypoints, mali_waist_stubs, mali_version_h, mali_shader_cache_id_h,
