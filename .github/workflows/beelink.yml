@@ -54,6 +54,9 @@ jobs:
           SO=$(find build -name 'libvulkan_malisx2.so' | head -1)
           mkdir -p pkg/lib
           cp -v "$SO" pkg/lib/
+          # Cópia com a tabela de símbolos, para traduzir amostras de perfil
+          # (o .so instalado é o mesmo binário, só sem os nomes).
+          mkdir -p simbolos && cp -v "$SO" simbolos/
           strip --strip-unneeded pkg/lib/libvulkan_malisx2.so
           A=/usr/lib/aarch64-linux-gnu
           for l in libvulkan.so.1 libgbm.so.1 libdrm.so.2 libwayland-server.so.0 libexpat.so.1 libffi.so.8; do
@@ -79,3 +82,8 @@ jobs:
         with:
           name: malisx2-beelink
           path: malisx2-beelink.tar.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malisx2-beelink-simbolos
+          path: simbolos/libvulkan_malisx2.so
