@@ -187,6 +187,16 @@ worker_main(void *arg)
       pthread_mutex_unlock(&th->lock);
 
       run_batch(th, b);
+      /* Command memory is CPU-uncached (mali_cmd_buffer.c slab_alloc): the
+       * GPU sees this thread's writes only once they have left its core's
+       * write buffer. The release below orders them for the other CPUs
+       * alone; the application's thread may submit the command buffer
+       * right after, and on the A53 cluster of an S922X the GPU then read
+       * stale descriptors (a render target off by a quarter of a row).
+       * DSB SY waits until every write of this core has completed. */
+#if defined(__aarch64__)
+      __asm__ volatile("dsb sy" ::: "memory");
+#endif
 
       pthread_mutex_lock(&th->lock);
       __atomic_store_n(&th->done, th->done + 1, __ATOMIC_RELEASE);
